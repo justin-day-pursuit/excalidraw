@@ -170,6 +170,35 @@ describe("library", () => {
     });
   });
 
+  // https://github.com/excalidraw/excalidraw/issues/11763
+  it("should not duplicate items when importing the same library twice", async () => {
+    const importFixture = async () =>
+      h.app.library.updateLibrary({
+        libraryItems: await API.loadFile(
+          "./fixtures/fixture_library.excalidrawlib",
+        ),
+        merge: true,
+      });
+
+    expect(await importFixture()).toHaveLength(1);
+    expect(await importFixture()).toHaveLength(1);
+  });
+
+  it("should still add a library item whose content differs", async () => {
+    const element = API.createElement({ type: "rectangle", id: "A" });
+
+    await h.app.library.updateLibrary({
+      libraryItems: [[element]],
+      merge: true,
+    });
+    const libraryItems = await h.app.library.updateLibrary({
+      libraryItems: [[{ ...element, strokeColor: "#1971c2" }]],
+      merge: true,
+    });
+
+    expect(libraryItems).toHaveLength(2);
+  });
+
   // NOTE: mocked to test logic, not actual drag&drop via UI
   it("drop library item onto canvas", async () => {
     expect(h.elements).toEqual([]);
