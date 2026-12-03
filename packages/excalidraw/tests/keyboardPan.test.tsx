@@ -175,6 +175,8 @@ describe("keyboard pan", () => {
         fireEvent.blur(window);
       });
       expect(pan().isActive).toBe(false);
+      // Flush pending viewport setState updates so the baseline is not one update stale.
+      await act(async () => {});
       const x = h.state.scrollX;
       await sleep(100);
       expect(h.state.scrollX).toBe(x);
@@ -185,6 +187,8 @@ describe("keyboard pan", () => {
       await waitFor(() => expect(h.state.scrollX).toBeLessThan(-1));
       API.setAppState({ viewModeEnabled: false });
       expect(pan().isActive).toBe(false);
+      // Flush pending viewport setState updates so the baseline is not one update stale.
+      await act(async () => {});
       const x = h.state.scrollX;
       await sleep(100);
       expect(h.state.scrollX).toBe(x);
