@@ -117,6 +117,26 @@ const cloneLibraryItems = (libraryItems: LibraryItems): LibraryItems =>
   cloneJSON(libraryItems);
 
 /**
+ * Element props that change every time the same library item is imported
+ * (restoring assigns a fresh fractional `index`, which bumps `version`,
+ * `versionNonce` and `updated`), so they can't tell two items apart.
+ */
+const VOLATILE_ELEMENT_PROPS = new Set<string>([
+  "version",
+  "versionNonce",
+  "index",
+  "updated",
+]);
+
+/** serializes an element's content, ignoring props that change on import */
+const getElementContentKey = (element: ExcalidrawElement) =>
+  JSON.stringify(
+    Object.entries(element)
+      .filter(([key]) => !VOLATILE_ELEMENT_PROPS.has(key))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
+
+/**
  * checks if library item does not exist already in current library
  */
 const isUniqueItem = (
@@ -132,9 +152,8 @@ const isUniqueItem = (
     // are in order
     return libraryItem.elements.every((libItemExcalidrawItem, idx) => {
       return (
-        libItemExcalidrawItem.id === targetLibraryItem.elements[idx].id &&
-        libItemExcalidrawItem.versionNonce ===
-          targetLibraryItem.elements[idx].versionNonce
+        getElementContentKey(libItemExcalidrawItem) ===
+        getElementContentKey(targetLibraryItem.elements[idx])
       );
     });
   });
