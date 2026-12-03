@@ -395,6 +395,7 @@ import { AppDuplicate } from "./App.duplicate";
 import { AppFlowchart } from "./App.flowchart";
 import { AppFonts } from "./App.fonts";
 import { AppModifiers } from "./App.modifiers";
+import { AppKeyboardPan } from "./App.keyboardPan";
 import { AppPan } from "./App.pan";
 import { AppViewport, RIGHT_SIDEBAR_WIDTH } from "./App.viewport";
 import { AppWheel } from "./App.wheel";
@@ -642,6 +643,7 @@ class App extends React.Component<AppProps, AppState> {
     isGestureActive: () => gesture.pointers.size >= 2 || this.pan.isActive(),
   });
   public wheel: AppWheel = new AppWheel(this);
+  public keyboardPan: AppKeyboardPan = new AppKeyboardPan(this);
   public selection: AppSelection = new AppSelection(this);
   public selectionTool: AppSelectionTool = new AppSelectionTool(this);
   public wrap: AppWrap = new AppWrap(this);
@@ -3181,9 +3183,12 @@ class App extends React.Component<AppProps, AppState> {
 
   // Lifecycle
 
+  // Reset in-progress interactions, held modifiers, and any active keyboard pan
+  // when the window loses focus so keys do not stay stuck.
   private onBlur = withBatchedUpdates(() => {
     this.pan.setSpaceHeld(false);
     this.modifiers.reset();
+    this.keyboardPan.reset();
     this.setState({
       isBindingEnabled: this.state.bindingPreference === "enabled",
     });
@@ -3379,6 +3384,17 @@ class App extends React.Component<AppProps, AppState> {
 
     if (becameNonInteractive || (editingWasEnabled && !editingEnabled)) {
       this.terminateActiveInteraction();
+    }
+
+    // Stop any active keyboard pan animation when leaving view mode,
+    // disabling navigation, or disabling interaction so panning does not
+    // continue after the mode or permission changes.
+    if (
+      becameNonInteractive ||
+      (prevState.viewModeEnabled && !this.state.viewModeEnabled) ||
+      (this.isNavigationEnabled(prevProps) && !this.isNavigationEnabled())
+    ) {
+      this.keyboardPan.reset();
     }
 
     if (interactionEnabledChanged) {
@@ -3894,6 +3910,8 @@ class App extends React.Component<AppProps, AppState> {
     this.unmounted = true;
     this.text.destroy();
     this.viewport.destroy();
+    // Cancel any running keyboard pan animation when the editor unmounts.
+    this.keyboardPan.reset();
     this.removeEventListeners();
     this.library.destroy();
     this.laserTrails.stop();
@@ -4124,6 +4142,14 @@ class App extends React.Component<AppProps, AppState> {
       addEventListener(this.ownerDocument, EVENT.KEYUP, this.onKeyUp, {
         passive: true,
       }),
+      // Register keyboard pan reset on window blur before the view-mode early
+      // return so view mode also clears held arrow keys when focus leaves.
+      addEventListener(
+        this.ownerWindow,
+        EVENT.BLUR,
+        this.keyboardPan.reset,
+        false,
+      ),
       addEventListener(
         this.ownerDocument,
         EVENT.POINTER_MOVE,
@@ -5218,6 +5244,24 @@ class App extends React.Component<AppProps, AppState> {
 
       this.modifiers.sync(event);
 
+      // In view mode with navigation enabled, plain arrow keys smoothly pan the
+      // canvas via AppKeyboardPan; prevent default browser scrolling and skip
+      // repeat keydowns so held keys are tracked once per physical press.
+      if (
+        isArrowKey(event.key) &&
+        this.state.viewModeEnabled &&
+        this.isNavigationEnabled() &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey
+      ) {
+        if (!event.repeat) {
+          this.keyboardPan.keyDown(event.key);
+        }
+        event.preventDefault();
+        return;
+      }
+
       // Handle Alt key for bind mode
       if (event.key === KEYS.ALT) {
         if (this.state.activeTool.type === "bucketfill") {
@@ -5554,6 +5598,11 @@ class App extends React.Component<AppProps, AppState> {
 
   private onKeyUp = withBatchedUpdates((event: KeyboardEvent) => {
     this.modifiers.sync(event);
+    // Release arrow keys from keyboard pan before the interaction guard so
+    // view-mode and non-interactive keyups still decelerate cleanly.
+    if (isArrowKey(event.key)) {
+      this.keyboardPan.keyUp(event.key);
+    }
     if (!this.isInteractionEnabled()) {
       return;
     }
