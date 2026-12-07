@@ -14,6 +14,21 @@ export const KEYBOARD_PAN_DECAY_MS = 150;
 /** Screen-pixel speed threshold below which coasting stops and velocity zeroes. */
 export const KEYBOARD_PAN_STOP_SPEED = 6;
 
+/**
+ * Minimum time in milliseconds of applied panning every arrow press gets.
+ * A key released sooner stays held until this much panning has been applied,
+ * so a quick tap still nudges the canvas instead of being dropped before the
+ * animation loop's first moving frame.
+ */
+export const KEYBOARD_PAN_MIN_PRESS_MS = 50;
+
+/**
+ * Largest frame time in milliseconds applied in one step. Frames can stall
+ * (background tab, hidden pane, busy main thread); without a cap the first
+ * frame afterwards would apply the whole gap at once and jump the viewport.
+ */
+export const KEYBOARD_PAN_MAX_FRAME_MS = 50;
+
 export type KeyboardPanDirection = "left" | "right" | "up" | "down";
 
 export type KeyboardPanVelocity = {
@@ -83,6 +98,10 @@ export class AppKeyboardPan {
   readonly animationKey = Symbol("keyboardPan");
 
   private held = new Set<KeyboardPanDirection>();
+  /** Applied panning time (ms) per held direction since it was pressed. */
+  private appliedMs = new Map<KeyboardPanDirection, number>();
+  /** Directions released before `KEYBOARD_PAN_MIN_PRESS_MS` was applied. */
+  private pendingRelease = new Set<KeyboardPanDirection>();
   private velocity: KeyboardPanVelocity = { x: 0, y: 0 };
 
   constructor(private app: App) {}
@@ -107,6 +126,8 @@ export class AppKeyboardPan {
     }
 
     this.held.add(direction);
+    this.appliedMs.set(direction, 0);
+    this.pendingRelease.delete(direction);
     if (!AnimationController.running(this.animationKey)) {
       AnimationController.start(
         this.animationKey,
@@ -119,14 +140,27 @@ export class AppKeyboardPan {
 
   /**
    * Removes an arrow key from the held set so the pan velocity either
-   * redirects to remaining held keys or decays smoothly to a stop.
+   * redirects to remaining held keys or decays smoothly to a stop. A key
+   * released before `KEYBOARD_PAN_MIN_PRESS_MS` of panning was applied stays
+   * held until it has been, so short taps are not lost.
    */
   keyUp = (key: string): void => {
     const direction = KEY_TO_DIRECTION[key];
-    if (direction) {
-      this.held.delete(direction);
+    if (!direction || !this.held.has(direction)) {
+      return;
     }
+    if ((this.appliedMs.get(direction) ?? 0) < KEYBOARD_PAN_MIN_PRESS_MS) {
+      this.pendingRelease.add(direction);
+      return;
+    }
+    this.release(direction);
   };
+
+  private release(direction: KeyboardPanDirection) {
+    this.held.delete(direction);
+    this.appliedMs.delete(direction);
+    this.pendingRelease.delete(direction);
+  }
 
   /**
    * Clears held keys, zeroes velocity, and cancels any running animation loop.
@@ -135,6 +169,8 @@ export class AppKeyboardPan {
    */
   reset = (): void => {
     this.held.clear();
+    this.appliedMs.clear();
+    this.pendingRelease.clear();
     this.velocity = { x: 0, y: 0 };
     AnimationController.cancel(this.animationKey);
   };
@@ -148,7 +184,8 @@ export class AppKeyboardPan {
    * `deltaTime > 0`, steps velocity, translates `app.viewport` in zoom-scaled
    * scene coordinates, and returns `null` once released and below stop speed.
    */
-  private onFrame = ({ deltaTime }: { deltaTime: number }) => {
+  private onFrame = ({ deltaTime: rawDeltaTime }: { deltaTime: number }) => {
+    const deltaTime = Math.min(rawDeltaTime, KEYBOARD_PAN_MAX_FRAME_MS);
     if (deltaTime === 0) {
       if (
         this.held.size > 0 ||
@@ -173,6 +210,18 @@ export class AppKeyboardPan {
         scrollX: prev.scrollX - (vx * deltaTime) / 1000 / prev.zoom.value,
         scrollY: prev.scrollY - (vy * deltaTime) / 1000 / prev.zoom.value,
       }));
+    }
+
+    for (const direction of this.held) {
+      this.appliedMs.set(
+        direction,
+        (this.appliedMs.get(direction) ?? 0) + deltaTime,
+      );
+    }
+    for (const direction of [...this.pendingRelease]) {
+      if ((this.appliedMs.get(direction) ?? 0) >= KEYBOARD_PAN_MIN_PRESS_MS) {
+        this.release(direction);
+      }
     }
 
     if (this.held.size === 0 && Math.hypot(vx, vy) < KEYBOARD_PAN_STOP_SPEED) {

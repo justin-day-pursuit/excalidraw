@@ -4,7 +4,9 @@ import { AnimationController } from "../renderer/animation";
 import {
   AppKeyboardPan,
   KEYBOARD_PAN_DECAY_MS,
+  KEYBOARD_PAN_MAX_FRAME_MS,
   KEYBOARD_PAN_MAX_SPEED,
+  KEYBOARD_PAN_MIN_PRESS_MS,
   KEYBOARD_PAN_RAMP_MS,
   KEYBOARD_PAN_STOP_SPEED,
   stepKeyboardPanVelocity,
@@ -317,5 +319,60 @@ describe("AppKeyboardPan", () => {
       frame(16);
     }
     expect(inst.isActive).toBe(false);
+  });
+  it("test_ac_12_instant_tap_still_pans", () => {
+    const inst = make();
+    inst.keyDown("ArrowRight");
+    inst.keyUp("ArrowRight"); // released before any frame ran
+    expect(inst.isActive).toBe(true);
+    for (let i = 0; i < 100 && inst.isActive; i++) {
+      frame(16);
+    }
+    expect(inst.isActive).toBe(false);
+    const total = translate.mock.calls.reduce((sum, [updater]) => {
+      const prev = { scrollX: 0, scrollY: 0, zoom: { value: 1 } };
+      return sum + (updater(prev).scrollX - prev.scrollX);
+    }, 0);
+    // panning right moves scrollX negative; a tap must give a visible nudge
+    expect(total).toBeLessThan(-10);
+  });
+
+  it("test_ac_12_tap_held_only_until_min_press_applied", () => {
+    const inst = make();
+    inst.keyDown("ArrowRight");
+    inst.keyUp("ArrowRight");
+    frame(16); // deltaTime 0
+    const applied = () =>
+      (inst as any).appliedMs.get("right") as number | undefined;
+    let ms = 0;
+    while ((inst as any).held.has("right")) {
+      frame(16);
+      ms += 16;
+      expect(ms).toBeLessThanOrEqual(KEYBOARD_PAN_MIN_PRESS_MS + 16);
+    }
+    expect(ms).toBeGreaterThanOrEqual(KEYBOARD_PAN_MIN_PRESS_MS);
+    expect(applied()).toBeUndefined();
+  });
+
+  it("test_ac_12_release_after_min_press_is_immediate", () => {
+    const inst = make();
+    inst.keyDown("ArrowRight");
+    for (let i = 0; i < 6; i++) {
+      frame(16);
+    }
+    inst.keyUp("ArrowRight");
+    expect((inst as any).held.has("right")).toBe(false);
+  });
+  it("test_ac_13_stalled_frame_does_not_jump_viewport", () => {
+    const inst = make();
+    inst.keyDown("ArrowRight");
+    inst.keyUp("ArrowRight");
+    frame(16); // deltaTime 0
+    frame(1000); // frame after a ~1s stall (e.g. hidden tab)
+    const { dx } = applyLast(1);
+    // at most one capped frame at max speed
+    expect(Math.abs(dx)).toBeLessThanOrEqual(
+      (KEYBOARD_PAN_MAX_SPEED * KEYBOARD_PAN_MAX_FRAME_MS) / 1000,
+    );
   });
 });

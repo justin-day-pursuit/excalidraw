@@ -125,6 +125,16 @@ describe("keyboard pan", () => {
       expect(h.state.scrollX).toBe(settled);
     });
 
+    it("test_ac_4_instant_tap_still_pans", async () => {
+      const startX = h.state.scrollX;
+      press(KEYS.ARROW_RIGHT);
+      release(KEYS.ARROW_RIGHT); // keyup before any animation frame ran
+      await waitFor(() => expect(pan().isActive).toBe(false), {
+        timeout: 3000,
+      });
+      expect(startX - h.state.scrollX).toBeGreaterThan(10);
+    });
+
     it("test_ac_6_ignored_when_typing_in_input_and_textarea", async () => {
       const startX = h.state.scrollX;
       for (const tag of ["input", "textarea"]) {
